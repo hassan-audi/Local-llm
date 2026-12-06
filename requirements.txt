@@ -1,0 +1,4 @@
+psutil==7.0.0
+pywin32==311
+huggingface-hub==0.35.3
+hf-xet==1.8.0

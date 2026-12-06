@@ -1,0 +1,38 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local-qwen/qwen4-35b-a3b",
+  "plugins": [
+    {
+      "package": "./.opencode/continuity",
+      "options": { "tokenizer": "http://127.0.0.1:8080/tokenize", "tailTokens": 65536 }
+    }
+  ],
+  "providers": {
+    "local-qwen": {
+      "name": "Local Qwen4",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "compaction": { "type": "summary" }
+      },
+      "models": {
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+          "limit": { "context": 524288, "input": 516096, "output": 8192 },
+          "body": {
+            "cache_prompt": true,
+            "parallel_tool_calls": false,
+            "chat_template_kwargs": { "enable_thinking": false }
+          }
+        }
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "background": false,
+    "keep": { "tokens": 65536 },
+    "buffer": 16384
+  }
+}

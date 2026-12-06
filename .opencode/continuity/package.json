@@ -1,0 +1,5 @@
+{
+  "name": "local-qwen-continuity",
+  "type": "module",
+  "exports": "./index.ts"
+}

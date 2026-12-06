@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Tarquinen/opencode-dynamic-context-pruning/v3.2.2/dcp.schema.json",
+  "enabled": true,
+  "turnProtection": { "enabled": true, "turns": 8 },
+  "protectedFilePatterns": ["**/AGENTS.md", "**/DECISIONS.md", "**/WORK-STATE.md"],
+  "experimental": { "customPrompts": true },
+  "compress": {
+    "mode": "range",
+    "minContextLimit": 393216,
+    "maxContextLimit": 491520,
+    "summaryBuffer": false,
+    "protectUserMessages": true
+  },
+  "strategies": {
+    "deduplication": { "enabled": false },
+    "purgeErrors": { "enabled": false }
+  }
+}

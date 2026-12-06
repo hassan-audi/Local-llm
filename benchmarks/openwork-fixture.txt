@@ -1,0 +1,2 @@
+Fixture release ID: local-qwen-cobalt-3741
+Required output: read-ok-local-qwen-cobalt-3741
