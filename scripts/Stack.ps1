@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Restart', 'Terminate')][string]$Action,
     [ValidateSet('Full', 'Daily')][string]$Profile = 'Full',
     [switch]$SkipUpdate,
-    [switch]$SourceUpdate
+    [switch]$SourceUpdate,
+    [switch]$Lan,
+    [switch]$NoLan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,5 +53,7 @@ if ($Action -ne 'Terminate') {
 $argsForStack = @($Action.ToLowerInvariant(), '--profile', $Profile.ToLowerInvariant())
 if ($SkipUpdate -or ($Action -eq 'Restart' -and !$SourceUpdate)) { $argsForStack += '--skip-update' }
 if ($SourceUpdate) { $argsForStack += '--source-update' }
+if ($Lan) { $argsForStack += '--lan' }
+if ($NoLan) { $argsForStack += '--no-lan' }
 & $python (Join-Path $PSScriptRoot 'stack.py') @argsForStack
 exit $LASTEXITCODE

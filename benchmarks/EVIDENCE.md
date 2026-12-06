@@ -55,3 +55,11 @@ The model answered all seven scored values after both compactions. The original 
 | Fresh local clone in a path with spaces | Passed. Started from the parent working directory, created a separate virtual environment, verified the staged model shards, opened the clone's OpenWork workspace and served `qwen4-35b-a3b`. Shutdown released port 8080 and measured 3,450 MiB before startup and 3,454 MiB after cleanup. The clone's Git status was clean. |
 
 The portability smoke test staged verified publisher packages and weights locally. The optional source-build route is outside this verification matrix.
+
+## LAN web access
+
+On OpenWork 0.18.76 with its managed OpenCode V2 2.4.3 process, the authenticated native web UI loaded through HTTPS on the PC's Private IPv4 in mobile-sized Chromium. The root page and session API returned HTTP 401 without credentials. Wrong credentials also returned 401, while a cross-origin request returned 403. Valid credentials loaded the UI and the managed config.
+
+A browser-created chat returned `WEB-LAN-OK` and appeared in OpenWork Desktop. A follow-up sent from Desktop returned `DESKTOP-LAN-OK` and appeared at the same browser session URL. After restart, the browser loaded both turns from that session. A compaction requested through the LAN endpoint completed and wrote the Desktop follow-up to the continuity plugin's storage in the managed engine database.
+
+The firewall rule was verified in the effective store with its Private profile, selected interface, IPv4 and subnet, application and TCP port scope. The listeners were bound to the LAN IPv4 on 8443 and to `127.0.0.1` on 8080. Restart and terminate recorded release of both ports and empty managed jobs. At the terminate check, dedicated use fell from 29,316 MiB while serving to 4,282 MiB, against a 4,029 MiB pre-launch baseline. The physical iPhone trust and Home Screen steps remain device-side verification.

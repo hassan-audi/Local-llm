@@ -2,7 +2,7 @@
 
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -17,6 +17,7 @@ import urllib.request
 from uuid import uuid4
 
 import psutil
+import lan
 import pywintypes
 import win32api
 import win32con
@@ -241,7 +242,7 @@ def supervisor(plan_file):
     signal = STATE_DIR / f"stop-{nonce}"
     baseline = framebuffer()
     state = {"pid": os.getpid(), "created": psutil.Process().create_time(), "nonce": nonce,
-             "profile": plan["profile"], "status": "starting", "baseline": baseline}
+             "profile": plan["profile"], "status": "starting", "baseline": baseline, "lan": plan.get("lan")}
     save(STATE, state)
     final_error = None
     for runtime in plan["candidates"]:
@@ -249,6 +250,7 @@ def supervisor(plan_file):
         desktop = ProcessJob()
         stage = STATE_DIR / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
         stage.mkdir()
+        listeners = ExitStack()
         try:
             env = {**os.environ, "LOCAL_QWEN_SERVER": runtime["server"]}
             inference.start([sys.executable, "-u", str(ROOT / "scripts/llama_stack.py"), "serve",
@@ -259,6 +261,10 @@ def supervisor(plan_file):
             base, auth, engine_version = wait_for(lambda: ready_or_exited(desktop, desktop_ready, signal, "OpenWork"),
                                                  180, "OpenWork and OpenCode V2")
             select_default(base, auth, workspace)
+            if plan.get("lan"):
+                endpoint = listeners.enter_context(lan.serve(plan["lan"], lan.ManagedEngine(base, auth, desktop.pid)))
+                lan.ready(endpoint)
+                state["lan_url"] = endpoint
             save(KNOWN, runtime)
             state.update(status="ready", openwork=base, engine=engine_version, logs=str(stage),
                          inference_pid=inference.pid, desktop_pid=desktop.pid)
@@ -275,19 +281,23 @@ def supervisor(plan_file):
                 break
         finally:
             try:
-                desktop.close(graceful=True)
+                listeners.close()
             finally:
-                inference.close()
+                try:
+                    desktop.close(graceful=True)
+                finally:
+                    inference.close()
         print(f"Candidate did not start. {final_error}", file=sys.stderr, flush=True)
 
     wait_for(listen_available, 20, "port 8080 to be released")
+    check_lan_released(state)
     free = framebuffer()
     deadline = time.monotonic() + 12
     while free["nvsmi_used_mib"] > baseline["nvsmi_used_mib"] + 512 and time.monotonic() < deadline:
         time.sleep(0.5)
         free = framebuffer()
     save(RELEASE, {"nonce": nonce, "before": baseline, "after": free, "port_released": True,
-                   "owned_jobs_empty": True, "error": final_error})
+                   "owned_jobs_empty": True, "lan_port_released": bool(state.get("lan")), "error": final_error})
     state.update(status="failed" if final_error else "stopped", error=final_error)
     save(STATE, state)
     signal.unlink(missing_ok=True)
@@ -304,6 +314,18 @@ def process_for(state):
     return None
 
 
+def check_lan_released(state):
+    if state.get("lan"):
+        address = state["lan"]["address"]
+
+        def released():
+            with socket.socket() as client:
+                client.settimeout(1)
+                return client.connect_ex((address, lan.PORT)) != 0
+
+        wait_for(released, 15, f"HTTPS port {lan.PORT} to be released")
+
+
 def terminate():
     state = load(STATE)
     owner = process_for(state)
@@ -318,18 +340,24 @@ def terminate():
         owner.terminate()
         owner.wait(timeout=15)
         wait_for(listen_available, 20, "the GPU job and port 8080 to close")
+        check_lan_released(state)
         record = {"nonce": state["nonce"], "before": state["baseline"], "after": framebuffer(),
-                  "port_released": True, "owned_jobs_empty": True, "forced_supervisor_stop": True}
+                  "port_released": True, "owned_jobs_empty": True, "forced_supervisor_stop": True,
+                  "lan_port_released": bool(state.get("lan"))}
         save(RELEASE, record)
     release = load(RELEASE)
     if release.get("nonce") != state["nonce"] or not release.get("port_released") or not release.get("owned_jobs_empty"):
         raise RuntimeError("Shutdown finished without a matching process and VRAM release record")
     before = release["before"]["nvsmi_used_mib"]
+    if state.get("lan") and not release.get("lan_port_released"):
+        raise RuntimeError("Shutdown did not verify release of the LAN listener")
     after = release["after"]["nvsmi_used_mib"]
     if after > before + 512:
         raise RuntimeError(f"Stack jobs are empty and port 8080 closed, but VRAM is {after - before} MiB above baseline")
     print(f"Stack stopped. Port 8080 released. Dedicated VRAM {before} MiB before startup, {after} MiB after shutdown.",
           flush=True)
+    if state.get("lan"):
+        print(f"LAN HTTPS port {lan.PORT} released.", flush=True)
 
 
 def ensure_policy(server):
@@ -351,20 +379,24 @@ def ensure_policy(server):
         raise RuntimeError("Could not verify the saved NVIDIA CUDA policy")
 
 
-def start(profile, skip_update, source_update):
+def start(profile, skip_update, source_update, enable_lan):
     state = load(STATE)
     if process_for(state):
-        if state.get("status") == "ready" and state.get("profile") == profile:
+        if state.get("status") == "ready" and state.get("profile") == profile and bool(state.get("lan")) == enable_lan:
             print(f"Stack is already running at {BASE}/v1.", flush=True)
+            print_lan(state)
             return
         raise RuntimeError("The stack is already running. Use restart-app.bat to change profiles.")
     if not listen_available():
         raise RuntimeError("Port 8080 is already in use. Close the other local inference server first.")
     candidates = prepare(load(KNOWN), skip_update, source_update)
     ensure_policy(candidates[0]["server"])
+    lan_config = lan.network() if enable_lan else None
+    if lan_config:
+        lan.firewall(lan_config, elevate=True)
     nonce = uuid4().hex
     plan = STATE_DIR / f"launch-{nonce}.json"
-    save(plan, {"nonce": nonce, "profile": profile, "candidates": candidates})
+    save(plan, {"nonce": nonce, "profile": profile, "candidates": candidates, "lan": lan_config})
     log = STATE_DIR / f"supervisor-{nonce}.log"
     with log.open("wb") as output:
         supervisor_process = subprocess.Popen([sys.executable, "-u", str(Path(__file__).resolve()), "supervise", str(plan)],
@@ -387,6 +419,13 @@ def start(profile, skip_update, source_update):
         raise
     print(f"Qwen ready at {BASE}/v1. OpenWork ready at {running['openwork']} with OpenCode V2 {running['engine']}.",
           flush=True)
+    print_lan(running)
+
+
+def print_lan(state):
+    if state.get("lan_url"):
+        print(f"iPhone Safari: {state['lan_url']}\nUsername: {lan.USER}\nPassword file: {lan.PASSWORD}\n"
+              f"Install and trust this public certificate profile on iPhone: {lan.PROFILE}", flush=True)
 
 
 def main():
@@ -396,15 +435,19 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, default="full")
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--source-update", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--lan", action="store_true")
+    mode.add_argument("--no-lan", action="store_true")
     args = parser.parse_args()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if args.action == "supervise":
         return supervisor(args.plan)
     with controller_lock():
+        keep_lan = args.action == "restart" and bool(load(STATE).get("lan")) and not args.no_lan
         if args.action in ("restart", "terminate"):
             terminate()
         if args.action in ("start", "restart"):
-            start(args.profile, args.skip_update, args.source_update)
+            start(args.profile, args.skip_update, args.source_update, args.lan or keep_lan)
     return 0
 
 
