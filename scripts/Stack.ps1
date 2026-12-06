@@ -5,6 +5,7 @@ param(
     [switch]$SkipUpdate,
     [switch]$SourceUpdate,
     [switch]$Lan,
+    [switch]$LanHttp,
     [switch]$NoLan
 )
 
@@ -54,6 +55,7 @@ $argsForStack = @($Action.ToLowerInvariant(), '--profile', $Profile.ToLowerInvar
 if ($SkipUpdate -or ($Action -eq 'Restart' -and !$SourceUpdate)) { $argsForStack += '--skip-update' }
 if ($SourceUpdate) { $argsForStack += '--source-update' }
 if ($Lan) { $argsForStack += '--lan' }
+if ($LanHttp) { $argsForStack += '--lan-http' }
 if ($NoLan) { $argsForStack += '--no-lan' }
 & $python (Join-Path $PSScriptRoot 'stack.py') @argsForStack
 exit $LASTEXITCODE

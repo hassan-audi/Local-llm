@@ -8,7 +8,7 @@ if ("$($privateProfile.Enabled)" -ne 'True' -or "$($privateProfile.DefaultInboun
 if ($Apply) {
     $old = Get-NetFirewallRule -Name $Rule -ErrorAction SilentlyContinue
     if ($old) { Remove-NetFirewallRule -Name $Rule }
-    New-NetFirewallRule -Name $Rule -DisplayName 'Local Qwen OpenCode HTTPS' -Direction Inbound -Action Allow `
+    New-NetFirewallRule -Name $Rule -DisplayName 'Local Qwen OpenCode LAN' -Direction Inbound -Action Allow `
         -Enabled True -Profile Private -Protocol TCP -LocalAddress $Address -RemoteAddress $Subnet `
         -LocalPort $Port -InterfaceAlias $Interface -Program $Program -EdgeTraversalPolicy Block | Out-Null
 }

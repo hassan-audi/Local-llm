@@ -323,7 +323,7 @@ def check_lan_released(state):
                 client.settimeout(1)
                 return client.connect_ex((address, lan.PORT)) != 0
 
-        wait_for(released, 15, f"HTTPS port {lan.PORT} to be released")
+        wait_for(released, 15, f"LAN web port {lan.PORT} to be released")
 
 
 def terminate():
@@ -357,7 +357,7 @@ def terminate():
     print(f"Stack stopped. Port 8080 released. Dedicated VRAM {before} MiB before startup, {after} MiB after shutdown.",
           flush=True)
     if state.get("lan"):
-        print(f"LAN HTTPS port {lan.PORT} released.", flush=True)
+        print(f"LAN web port {lan.PORT} released.", flush=True)
 
 
 def ensure_policy(server):
@@ -379,20 +379,26 @@ def ensure_policy(server):
         raise RuntimeError("Could not verify the saved NVIDIA CUDA policy")
 
 
-def start(profile, skip_update, source_update, enable_lan):
+def configured_lan_scheme(state):
+    config = state.get("lan")
+    return config.get("scheme", "https") if config else None
+
+
+def start(profile, skip_update, source_update, lan_scheme):
     state = load(STATE)
     if process_for(state):
-        if state.get("status") == "ready" and state.get("profile") == profile and bool(state.get("lan")) == enable_lan:
+        if state.get("status") == "ready" and state.get("profile") == profile and configured_lan_scheme(state) == lan_scheme:
             print(f"Stack is already running at {BASE}/v1.", flush=True)
             print_lan(state)
             return
-        raise RuntimeError("The stack is already running. Use restart-app.bat to change profiles.")
+        raise RuntimeError("The stack is already running. Use restart-app.bat to change the model profile or LAN mode.")
     if not listen_available():
         raise RuntimeError("Port 8080 is already in use. Close the other local inference server first.")
     candidates = prepare(load(KNOWN), skip_update, source_update)
     ensure_policy(candidates[0]["server"])
-    lan_config = lan.network() if enable_lan else None
+    lan_config = lan.network() if lan_scheme else None
     if lan_config:
+        lan_config["scheme"] = lan_scheme
         lan.firewall(lan_config, elevate=True)
     nonce = uuid4().hex
     plan = STATE_DIR / f"launch-{nonce}.json"
@@ -424,8 +430,13 @@ def start(profile, skip_update, source_update, enable_lan):
 
 def print_lan(state):
     if state.get("lan_url"):
-        print(f"iPhone Safari: {state['lan_url']}\nUsername: {lan.USER}\nPassword file: {lan.PASSWORD}\n"
-              f"Install and trust this public certificate profile on iPhone: {lan.PROFILE}", flush=True)
+        url = state["lan_url"]
+        if configured_lan_scheme(state) == "http":
+            print(f"iPhone Safari: http://{lan.local_hostname()}:{lan.PORT} (IPv4: {url})\n"
+                  "HTTP is unencrypted. Use it only on a trusted private network.", flush=True)
+        else:
+            print(f"iPhone Safari: {url}\nInstall and trust this public certificate profile on iPhone: {lan.PROFILE}", flush=True)
+        print(f"Username: {lan.USER}\nPassword file: {lan.PASSWORD}", flush=True)
 
 
 def main():
@@ -436,18 +447,21 @@ def main():
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--source-update", action="store_true")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--lan", action="store_true")
-    mode.add_argument("--no-lan", action="store_true")
+    mode.add_argument("--lan", dest="lan_scheme", action="store_const", const="https")
+    mode.add_argument("--lan-http", dest="lan_scheme", action="store_const", const="http")
+    mode.add_argument("--no-lan", dest="lan_scheme", action="store_const", const="")
     args = parser.parse_args()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if args.action == "supervise":
         return supervisor(args.plan)
     with controller_lock():
-        keep_lan = args.action == "restart" and bool(load(STATE).get("lan")) and not args.no_lan
+        lan_scheme = args.lan_scheme
+        if args.action == "restart" and lan_scheme is None:
+            lan_scheme = configured_lan_scheme(load(STATE))
         if args.action in ("restart", "terminate"):
             terminate()
         if args.action in ("start", "restart"):
-            start(args.profile, args.skip_update, args.source_update, args.lan or keep_lan)
+            start(args.profile, args.skip_update, args.source_update, lan_scheme or None)
     return 0
 
 

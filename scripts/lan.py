@@ -1,4 +1,4 @@
-"""Serve the existing OpenCode web UI through a private, authenticated TLS listener."""
+"""Serve the existing OpenCode web UI through an authenticated Private LAN listener."""
 
 import base64
 from contextlib import contextmanager
@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import plistlib
 import secrets
+import socket
 import ssl
 import subprocess
 from threading import Lock, Thread
@@ -32,6 +33,10 @@ RULE = "LocalQwenLan-8443"
 USER = "opencode"
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade"}
+
+
+def local_hostname():
+    return socket.gethostname().split(".", 1)[0].lower() + ".local"
 
 
 def network():
@@ -75,7 +80,7 @@ def firewall(lan, elevate):
     params = " ".join(f"{name} '{value.replace(chr(39), chr(39) * 2)}'" for name, value in zip(args[::2], args[1::2]))
     quoted_script = "'" + str(script).replace("'", "''") + "'"
     encoded = base64.b64encode(f"& {quoted_script} {params} -Apply; exit $LASTEXITCODE".encode("utf-16-le")).decode()
-    print("Approve Windows elevation to apply the Private-only HTTPS firewall rule.", flush=True)
+    print("Approve Windows elevation to apply the Private-only OpenCode firewall rule.", flush=True)
     cmd = ("$ErrorActionPreference='Stop'; $p=Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru "
            f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{encoded}'; exit $p.ExitCode")
     subprocess.run([*shell, "-Command", cmd], check=True, timeout=180)
@@ -114,7 +119,6 @@ def certificates(address):
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-    protect_directory()
     now = datetime.now(timezone.utc)
     root_key = DIRECTORY / "ca-key.pem"
     key_path = DIRECTORY / "server-key.pem"
@@ -166,8 +170,6 @@ def certificates(address):
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
     ssl_context.load_cert_chain(cert_path, key_path)
-    if not PASSWORD.exists():
-        PASSWORD.write_text(secrets.token_urlsafe(24) + "\n", encoding="ascii")
     return ssl_context
 
 
@@ -203,19 +205,29 @@ class ManagedEngine:
 
 @contextmanager
 def serve(lan, engine):
-    context = certificates(lan["address"])
+    protect_directory()
+    if not PASSWORD.exists():
+        PASSWORD.write_text(secrets.token_urlsafe(24) + "\n", encoding="ascii")
+    scheme = lan.get("scheme", "https")
     host = f"{lan['address']}:{PORT}"
+    allowed_hosts = {host}
+    if scheme == "http":
+        allowed_hosts.add(f"{local_hostname()}:{PORT}")
+    context = certificates(lan["address"]) if scheme == "https" else None
     expected = basic(PASSWORD.read_text(encoding="ascii").strip())
     subnet = ipaddress.ip_network(lan["subnet"])
 
     class Proxy(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *_):
             pass
 
         def forward(self):
-            if self.headers.get("Host") != host or ipaddress.ip_address(self.client_address[0]) not in subnet:
+            requested_host = self.headers.get("Host", "").lower()
+            if requested_host not in allowed_hosts or ipaddress.ip_address(self.client_address[0]) not in subnet:
                 return self.send_error(403)
-            if self.headers.get("Sec-Fetch-Site") == "cross-site" or self.headers.get("Origin") not in (None, f"https://{host}"):
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" or self.headers.get("Origin") not in (None, f"{scheme}://{requested_host}"):
                 return self.send_error(403)
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected.encode()):
                 self.send_response(401)
@@ -277,11 +289,12 @@ def serve(lan, engine):
             except OSError:
                 pass
 
-        server.finish_request = finish_tls
+        if context is not None:
+            server.finish_request = finish_tls
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield f"https://{host}"
+            yield f"{scheme}://{host}"
         finally:
             server.shutdown()
             thread.join(timeout=3)
@@ -289,9 +302,12 @@ def serve(lan, engine):
 
 def ready(url):
     import urllib.request
-    trust = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(CA.read_bytes()))
-    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust))
+    handlers = [urllib.request.ProxyHandler({})]
+    if urlsplit(url).scheme == "https":
+        trust = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(CA.read_bytes()))
+        handlers.append(urllib.request.HTTPSHandler(context=trust))
+    client = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url + "/", headers={"Authorization": basic(PASSWORD.read_text(encoding="ascii").strip())})
     with client.open(req, timeout=10) as response:
         if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
-            raise RuntimeError("LAN OpenCode UI did not pass its HTTPS health check")
+            raise RuntimeError("LAN OpenCode UI did not pass its health check")

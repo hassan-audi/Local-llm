@@ -20,15 +20,17 @@ Runtime packages, the managed OpenWork profile, conversation data and shutdown r
 
 ## iPhone Safari on your LAN
 
-1. Run `./start-app.bat -Lan` on Windows. If the stack is running already, use `./restart-app.bat -Lan`. Approve the Windows prompt if needed to add the HTTPS firewall rule. Startup prints the LAN URL and paths to the password and public certificate profile.
-2. Connect the iPhone to Wi-Fi on the same private subnet as the PC. Transfer only `runtime/lan/install-on-iphone.mobileconfig` to the iPhone using a trusted transfer method. Open the profile on the phone, then install **Local Qwen LAN** in **Settings › General › VPN & Device Management**.
-3. On iPhone, go to **Settings › General › About › Certificate Trust Settings** and enable full trust for **Local Qwen LAN**. The profile contains this PC’s local certificate authority. Keep its private key on Windows. [Apple certificate trust instructions](https://support.apple.com/en-us/102390)
-4. Open the printed `https://<LAN-IP>:8443` URL in Safari. Use username `opencode` and the password in `runtime/lan/password.txt` on the PC. On the mobile layout, open **Tabs › New session** to start a chat. The existing project and its sessions appear on Home.
-5. In Safari, tap **Share › Add to Home Screen**, enable **Open as Web App** if shown, then tap **Add**. Enter the same credentials if the Home Screen app prompts again. [Apple Home Screen instructions](https://support.apple.com/en-az/guide/iphone/iphea86e5236/ios)
+Choose the LAN mode when you start or restart on Windows. Approve the Windows prompt if needed to add the Private firewall rule.
 
-LAN access is opt-in. A plain restart preserves the last LAN mode. Use `./restart-app.bat -NoLan` to return to desktop-only mode. `./terminate-app.bat` releases HTTPS port 8443 and inference port 8080. The firewall rule remains scoped to the selected interface, local IPv4, subnet, Python executable, and **Private** profile. If Windows assigns a different IPv4, restart and use the newly printed URL. The iPhone certificate profile remains valid for that PC.
+- **HTTP over trusted home Wi-Fi.** Run `./start-app.bat -LanHttp` or `./restart-app.bat -LanHttp`. Open the printed `http://<PC-name>.local:8443` URL. If your Wi-Fi does not resolve the hostname, use the printed IPv4 URL. HTTP requires no certificate profile. Your password and chats travel unencrypted on the local network.
+- **Encrypted HTTPS.** Run `./start-app.bat -Lan` or `./restart-app.bat -Lan`. Transfer only `runtime/lan/install-on-iphone.mobileconfig` to the iPhone using a trusted transfer method. Open the profile and install **Local Qwen LAN** in **Settings › General › VPN & Device Management**. In **Settings › General › About › Certificate Trust Settings**, enable full trust for **Local Qwen LAN**, then open the printed `https://<LAN-IP>:8443` URL. [Apple certificate trust instructions](https://support.apple.com/en-us/102390)
 
-The HTTPS proxy serves the bundled OpenCode V2 web UI from the exact managed loopback process OpenWork Desktop uses. Desktop and Safari share the same live workspace, session store, and continuity hook. The proxy has its own password and keeps the managed service credentials internal. It binds only to the selected Private IPv4. llama-server remains at `127.0.0.1:8080`. [OpenCode web architecture](https://opencode.ai/docs/cli/web)
+1. Connect your iPhone to Wi-Fi on the same private subnet as the PC. Open the printed URL in Safari and sign in as `opencode` with the password in `runtime/lan/password.txt` on the PC. The existing project and sessions appear on Home. To start a chat in the mobile layout, open **Tabs › New session**.
+2. In Safari, tap **Share › Add to Home Screen**, enable **Open as Web App** if shown, then tap **Add**. Enter the same credentials if the Home Screen app prompts again. [Apple Home Screen instructions](https://support.apple.com/en-az/guide/iphone/iphea86e5236/ios)
+
+LAN access is opt-in. A plain restart preserves the selected mode. Use `./restart-app.bat -NoLan` to return to desktop-only mode. `./terminate-app.bat` releases web port 8443 and inference port 8080. The firewall rule is scoped to the selected interface, local IPv4, subnet, Python executable, and **Private** profile. If Windows assigns a different IPv4, restart and use the newly printed URL. The iPhone certificate profile remains valid for that PC.
+
+The LAN proxy serves the bundled OpenCode V2 web UI from the managed loopback process OpenWork Desktop uses. Desktop and Safari share the same live workspace, session store, and continuity hook. The proxy has its own password and keeps the managed service credentials internal. It binds only to the selected Private IPv4. llama-server remains at `127.0.0.1:8080`. [OpenCode web architecture](https://opencode.ai/docs/cli/web)
 
 ## Keep decisions through compaction
 
