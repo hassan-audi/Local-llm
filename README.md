@@ -22,6 +22,8 @@ Opening `start-app.bat` again reports the running stack. A second launch during 
 
 OpenWork reuses `runtime/stack/openwork-profile` across launches. Cloud sign-in can open your browser. While the stack is running, Windows returns the OpenWork link to that same desktop profile. When the stack stops, the launcher restores the previous Windows handler. If you previously signed in to a separate OpenWork window, sign in once more from the launcher-managed window.
 
+OpenWork Desktop stores its own new-session model preference for each workspace. In the `Local-LLM` workspace, open the model picker, right-click **Qwen4 35B-A3B** under **Local Qwen4**, and choose **Set as workspace default**. This saves the preference across restarts. A session that already has its own model can still use that selection.
+
 ## iPhone Safari on your LAN
 
 Choose the LAN mode when you start or restart on Windows. Approve the Windows prompt if needed to add the Private firewall rule.
