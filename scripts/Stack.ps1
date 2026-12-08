@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Restart', 'Terminate')][string]$Action,
-    [ValidateSet('Full', 'Daily')][string]$Profile = 'Full',
+    [ValidateSet('Full', 'Daily')][string]$Profile,
     [switch]$SkipUpdate,
     [switch]$SourceUpdate,
     [switch]$Lan,
@@ -51,7 +51,8 @@ if ($Action -ne 'Terminate') {
     }
 }
 
-$argsForStack = @($Action.ToLowerInvariant(), '--profile', $Profile.ToLowerInvariant())
+$argsForStack = @($Action.ToLowerInvariant())
+if ($Profile) { $argsForStack += '--profile', $Profile.ToLowerInvariant() }
 if ($SkipUpdate -or ($Action -eq 'Restart' -and !$SourceUpdate)) { $argsForStack += '--skip-update' }
 if ($SourceUpdate) { $argsForStack += '--source-update' }
 if ($Lan) { $argsForStack += '--lan' }

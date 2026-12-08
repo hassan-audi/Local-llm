@@ -18,6 +18,7 @@ from uuid import uuid4
 
 import psutil
 import lan
+import openwork_protocol
 import pywintypes
 import win32api
 import win32con
@@ -42,6 +43,8 @@ OPENWORK_SERVER = STATE_DIR / "openwork-server"
 BASE = "http://127.0.0.1:8080"
 PROFILES = {"full": "full-iq4-q4", "daily": "daily-iq4-q8-264k-mtp3"}
 ACCOUNTING = win32job.JobObjectBasicAccountingInformation
+PYTHON = Path(sys.executable).with_name("python.exe")
+PYTHONW = PYTHON.with_name("pythonw.exe")
 
 
 def load(path):
@@ -168,6 +171,7 @@ def openwork_env():
     env = {
         **os.environ,
         "OPENWORK_ELECTRON_USERDATA": str(PROFILE_DIR),
+        "OPENWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION": "1",
         "OPENWORK_SERVER_CONFIG": str(OPENWORK_SERVER / "server.json"),
         "OPENWORK_RUNTIME_DB": str(OPENWORK_SERVER / "runtime.sqlite"),
         "OPENWORK_DESKTOP_BOOTSTRAP_PATH": str(PROFILE_DIR / "desktop-bootstrap.json"),
@@ -253,10 +257,11 @@ def supervisor(plan_file):
         listeners = ExitStack()
         try:
             env = {**os.environ, "LOCAL_QWEN_SERVER": runtime["server"]}
-            inference.start([sys.executable, "-u", str(ROOT / "scripts/llama_stack.py"), "serve",
+            inference.start([str(PYTHON), "-u", str(ROOT / "scripts/llama_stack.py"), "serve",
                              PROFILES[plan["profile"]], "--sync-opencode"], env=env, output=stage / "inference.log")
             wait_for(lambda: ready_or_exited(inference, model_ready, signal, "llama-server"), 240, "the local model")
             env, workspace = openwork_env()
+            listeners.enter_context(openwork_protocol.registration(runtime["desktop"]))
             desktop.start([runtime["desktop"], "--disable-gpu"], env=env, output=stage / "openwork.log", visible=True)
             base, auth, engine_version = wait_for(lambda: ready_or_exited(desktop, desktop_ready, signal, "OpenWork"),
                                                  180, "OpenWork and OpenCode V2")
@@ -269,10 +274,12 @@ def supervisor(plan_file):
             state.update(status="ready", openwork=base, engine=engine_version, logs=str(stage),
                          inference_pid=inference.pid, desktop_pid=desktop.pid)
             save(STATE, state)
-            while not signal.exists():
-                if not inference.alive() or not desktop.alive():
-                    raise RuntimeError("A managed process exited")
+            while desktop.alive() and not signal.exists():
+                if not inference.alive():
+                    raise RuntimeError("The managed inference process exited")
                 time.sleep(0.5)
+            if not signal.exists() and (code := win32process.GetExitCodeProcess(desktop.process)):
+                raise RuntimeError(f"OpenWork exited with code {code}")
             final_error = None
             break
         except Exception as error:
@@ -330,6 +337,7 @@ def terminate():
     state = load(STATE)
     owner = process_for(state)
     if not owner:
+        openwork_protocol.restore()
         print("The repository-managed stack is stopped.", flush=True)
         return
     signal = STATE_DIR / f"stop-{state['nonce']}"
@@ -339,6 +347,7 @@ def terminate():
     except psutil.TimeoutExpired:
         owner.terminate()
         owner.wait(timeout=15)
+        openwork_protocol.restore()
         wait_for(listen_available, 20, "the GPU job and port 8080 to close")
         check_lan_released(state)
         record = {"nonce": state["nonce"], "before": state["baseline"], "after": framebuffer(),
@@ -387,11 +396,14 @@ def configured_lan_scheme(state):
 def start(profile, skip_update, source_update, lan_scheme):
     state = load(STATE)
     if process_for(state):
-        if state.get("status") == "ready" and state.get("profile") == profile and configured_lan_scheme(state) == lan_scheme:
+        same_profile = profile is None or state.get("profile") == profile
+        same_lan = lan_scheme is None or configured_lan_scheme(state) == (lan_scheme or None)
+        if state.get("status") == "ready" and same_profile and same_lan:
             print(f"Stack is already running at {BASE}/v1.", flush=True)
             print_lan(state)
             return
         raise RuntimeError("The stack is already running. Use restart-app.bat to change the model profile or LAN mode.")
+    profile = profile or "full"
     if not listen_available():
         raise RuntimeError("Port 8080 is already in use. Close the other local inference server first.")
     candidates = prepare(load(KNOWN), skip_update, source_update)
@@ -405,9 +417,9 @@ def start(profile, skip_update, source_update, lan_scheme):
     save(plan, {"nonce": nonce, "profile": profile, "candidates": candidates, "lan": lan_config})
     log = STATE_DIR / f"supervisor-{nonce}.log"
     with log.open("wb") as output:
-        supervisor_process = subprocess.Popen([sys.executable, "-u", str(Path(__file__).resolve()), "supervise", str(plan)],
+        supervisor_process = subprocess.Popen([str(PYTHONW), "-u", str(Path(__file__).resolve()), "supervise", str(plan)],
                                               cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                                              creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+                                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
 
     def result():
         current = load(STATE)
@@ -443,7 +455,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["start", "restart", "terminate", "supervise"])
     parser.add_argument("plan", type=Path, nargs="?")
-    parser.add_argument("--profile", choices=PROFILES, default="full")
+    parser.add_argument("--profile", choices=PROFILES)
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--source-update", action="store_true")
     mode = parser.add_mutually_exclusive_group()
@@ -461,7 +473,7 @@ def main():
         if args.action in ("restart", "terminate"):
             terminate()
         if args.action in ("start", "restart"):
-            start(args.profile, args.skip_update, args.source_update, lan_scheme or None)
+            start(args.profile, args.skip_update, args.source_update, lan_scheme)
     return 0
 
 

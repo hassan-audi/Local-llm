@@ -18,6 +18,10 @@ Normal start checks the upstream default branches and stages newer published Win
 
 Runtime packages, the managed OpenWork profile, conversation data and shutdown records are under `runtime/`. Inference traces go under `benchmarks/runs/`. The project-level `.gitignore` excludes both locations and the model files. For a foreground backend alone, use `Start-LocalQwen.ps1 -Profile Full`.
 
+Opening `start-app.bat` again reports the running stack. A second launch during startup reports that a lifecycle operation is already in progress. Use `restart-app.bat` to explicitly change the model profile or LAN mode. The launcher prints status in its terminal, then hands off to a background supervisor that runs without a console window.
+
+OpenWork reuses `runtime/stack/openwork-profile` across launches. Cloud sign-in can open your browser. While the stack is running, Windows returns the OpenWork link to that same desktop profile. When the stack stops, the launcher restores the previous Windows handler. If you previously signed in to a separate OpenWork window, sign in once more from the launcher-managed window.
+
 ## iPhone Safari on your LAN
 
 Choose the LAN mode when you start or restart on Windows. Approve the Windows prompt if needed to add the Private firewall rule.
