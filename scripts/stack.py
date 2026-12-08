@@ -161,18 +161,42 @@ def model_ready():
 def openwork_env():
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     OPENWORK_SERVER.mkdir(parents=True, exist_ok=True)
-    workspace_id = "ws_" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
     workspace_file = PROFILE_DIR / "openwork-workspaces.json"
-    if not workspace_file.exists():
+    saved = load(workspace_file)
+    workspaces = saved.get("workspaces") or []
+    workspace = next((item for item in workspaces
+                      if item.get("workspaceType", "local") == "local" and item.get("path")
+                      and Path(item["path"]).resolve() == ROOT), None)
+    if workspace is None:
+        workspace_id = "ws_" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
         workspace = {"id": workspace_id, "name": ROOT.name, "displayName": ROOT.name, "path": str(ROOT),
                      "preset": "starter", "workspaceType": "local"}
-        save(workspace_file, {"selectedId": workspace_id, "activeId": workspace_id, "watchedId": workspace_id,
-                              "workspaces": [workspace]})
+        workspaces = [*workspaces, workspace]
+    workspace_id = workspace["id"]
+    ids = {item["id"] for item in workspaces}
+    repaired = {**saved, "workspaces": workspaces}
+    for key in ("selectedId", "activeId", "watchedId", "selectedWorkspaceId", "watchedWorkspaceId"):
+        if repaired.get(key) not in ids:
+            repaired[key] = workspace_id
+    if repaired != saved:
+        save(workspace_file, repaired)
+
+    server_file = OPENWORK_SERVER / "server.json"
+    server = load(server_file)
+    registered = server.get("workspaces") or []
+    roots = server.get("authorizedRoots") or []
+    if not any(item.get("id") == workspace_id for item in registered):
+        server["workspaces"] = [*registered, workspace]
+    if not any(Path(path).resolve() == ROOT for path in roots):
+        server["authorizedRoots"] = [*roots, str(ROOT)]
+    if server.get("workspaces") != registered or server.get("authorizedRoots") != roots:
+        save(server_file, server)
+
     env = {
         **os.environ,
         "OPENWORK_ELECTRON_USERDATA": str(PROFILE_DIR),
         "OPENWORK_ELECTRON_DISABLE_PROTOCOL_REGISTRATION": "1",
-        "OPENWORK_SERVER_CONFIG": str(OPENWORK_SERVER / "server.json"),
+        "OPENWORK_SERVER_CONFIG": str(server_file),
         "OPENWORK_RUNTIME_DB": str(OPENWORK_SERVER / "runtime.sqlite"),
         "OPENWORK_DESKTOP_BOOTSTRAP_PATH": str(PROFILE_DIR / "desktop-bootstrap.json"),
         "OPENWORK_ENGINE_V2_PREVIEW": "chat",
